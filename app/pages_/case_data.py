@@ -110,13 +110,18 @@ def _alternatives(session: Session) -> Session:
 
 
 def _criteria(session: Session) -> Session:
-    section("Assessment criteria", f"{len(session.criteria)} of at most {ce.MAX_CRITERIA}; at least {ce.MIN_CRITERIA}")
+    # Ticked state as it is right now (the widgets already hold this run's click), so the minimum is enforced at once.
+    now_active = {c.id: bool(st.session_state.get(f"ed_crit_use_{c.id}", c.active)) for c in session.criteria}
+    n_active = sum(now_active.values())
+    section(
+        "Assessment criteria",
+        f"{n_active} in use of {len(session.criteria)} (at most {ce.MAX_CRITERIA}); at least {ce.MIN_CRITERIA} must stay in use",
+    )
     widths = [0.8, 3, 2.2, 1.7, 0.9]
-    _header("Code", "Criterion name", "Unit", "Benefit / Cost", "", widths=widths)
+    _header("Code", "Criterion name", "Unit", "Benefit / Cost", "Use", widths=widths)
     edited: List[Criterion] = []
-    can_delete = len(session.criteria) > ce.MIN_CRITERIA
     for c in session.criteria:
-        c_id, c_name, c_unit, c_type, c_del = st.columns(widths, vertical_alignment="center")
+        c_id, c_name, c_unit, c_type, c_use = st.columns(widths, vertical_alignment="center")
         c_id.markdown(chip(c.id), unsafe_allow_html=True)
         name = c_name.text_input("Criterion name", value=c.name, key=f"ed_crit_name_{c.id}", label_visibility="collapsed")
         unit = c_unit.text_input("Unit", value=c.unit or "", key=f"ed_crit_unit_{c.id}", label_visibility="collapsed")
@@ -125,16 +130,25 @@ def _criteria(session: Session) -> Session:
             "Benefit or Cost", TYPE_OPTIONS, index=TYPE_OPTIONS.index(current),
             key=f"ed_crit_type_{c.id}", label_visibility="collapsed", help=TYPE_HELP,
         )
-        c_del.button(
-            "Remove", key=f"ed_crit_del_{c.id}", on_click=_mutate, args=(ce.remove_criterion, c.id),
-            disabled=not can_delete, help="Remove this criterion; the team assessment is adjusted too" if can_delete else f"At least {ce.MIN_CRITERIA} criteria",
+        locked = now_active[c.id] and n_active <= ce.MIN_CRITERIA  # unticking would leave too few criteria
+        use = c_use.checkbox(
+            "Use this criterion", value=c.active, key=f"ed_crit_use_{c.id}", label_visibility="collapsed", disabled=locked,
+            help=(
+                f"At least {ce.MIN_CRITERIA} criteria must stay in use."
+                if locked
+                else "Tick to use this criterion in the analysis. Untick to leave it out: nothing is deleted, "
+                "and ticking it again brings back its values and the team's comparisons."
+            ),
         )
-        edited.append(c.model_copy(update={"name": name, "unit": unit or None, "type": typ.lower()}))
+        edited.append(c.model_copy(update={"name": name, "unit": unit or None, "type": typ.lower(), "active": bool(use)}))
     st.button(
         "Add criterion", key="ed_crit_add", on_click=_mutate, args=(ce.add_criterion,),
         disabled=len(session.criteria) >= ce.MAX_CRITERIA,
     )
-    st.caption("Benefit: higher is better. Cost: lower is better. Each decision maker fills in the criteria comparisons on the Team assessment page.")
+    st.caption(
+        "Benefit: higher is better. Cost: lower is better. Criteria that are not ticked are left out of the analysis "
+        "but keep their data. Each decision maker compares the criteria in use on the Team assessment page."
+    )
     if edited != session.criteria:
         session = session.model_copy(update={"criteria": edited})
     return session
@@ -142,7 +156,8 @@ def _criteria(session: Session) -> Session:
 
 def _values(session: Session) -> Session:
     section("Value of each product", "click a cell to change a number; data from Excel can be pasted directly")
-    crit_ids = [c.id for c in session.criteria]
+    in_use = ce.active_criteria(session)  # criteria that are switched off keep their numbers but are not shown here
+    crit_ids = [c.id for c in in_use]
     alt_ids = [a.id for a in session.alternatives]
 
     # The table shape decides the editor's identity: changing products/criteria creates a new editor.
@@ -171,7 +186,7 @@ def _values(session: Session) -> Session:
             step=None,
             required=True,
         )
-        for c in session.criteria
+        for c in in_use
     }
     edited = st.data_editor(
         base, column_config=config, num_rows="fixed", width="stretch", key=widget_key,
@@ -186,7 +201,7 @@ def _values(session: Session) -> Session:
     with st.expander("Show colour map (darker = better)"):
         st.dataframe(
             _frame().style.apply(_shade(session), axis=0).format(_num),
-            column_config={c.id: st.column_config.Column(c.name) for c in session.criteria},
+            column_config={c.id: st.column_config.Column(c.name) for c in in_use},
             width="stretch",
         )
     return session
@@ -235,7 +250,13 @@ def render(session: Session) -> Session:
         stat_row(
             [
                 ("Candidate products", str(len(session.alternatives)), "alternatives"),
-                ("Criteria", str(len(session.criteria)), "assessed by every decision maker"),
+                (
+                    "Criteria",
+                    str(len(ce.active_criteria(session))),
+                    "assessed by every decision maker"
+                    if all(c.active for c in session.criteria)
+                    else f"in use, {len(session.criteria) - len(ce.active_criteria(session))} left out",
+                ),
                 ("Decision makers", str(len(session.dms)), ", ".join(d.role for d in session.dms[:3]) + ("…" if len(session.dms) > 3 else "")),
                 ("Data status", "Not ready" if bad else "Ready", "see the notes below" if bad else "can be analysed"),
             ]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 — 2026-12-05 (switch criteria off instead of removing them)
+- **Criteria have a "Use" checkbox instead of a Remove button** (Case data page). An unticked criterion is left out of the
+  analysis, the team assessment, the results and the AI report, but its values and the team's comparisons are kept, so
+  ticking it again brings everything back. At least 3 criteria must stay in use (the other boxes lock at that point).
+  Results are identical to really removing the criterion (covered by a test). Old session files load as before
+  (every criterion is in use).
+
 ## 0.5.1 — 2026-11-26 (web search)
 - **Web search uses the `ddgs` library** instead of the renamed `duckduckgo-search`, which returned mostly unrelated
   home pages and encyclopedia entries. `requirements.txt` was updated.

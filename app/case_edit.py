@@ -89,6 +89,49 @@ def build_pairwise(ids: List[str], old_pairwise: Optional[List[List[Any]]], old_
     return m
 
 
+def merge_pairwise(
+    full_ids: List[str], full_pw: Optional[List[List[Any]]], full_order: Optional[List[str]],
+    part_ids: List[str], part_pw: List[List[Any]],
+) -> List[List[Any]]:
+    """Writes the judgements of a subset of criteria back into the full matrix; all other pairs stay as they were."""
+    m = build_pairwise(full_ids, full_pw, full_order)
+    pos = {c: i for i, c in enumerate(full_ids)}
+    for i, a in enumerate(part_ids):
+        for j in range(i + 1, len(part_ids)):
+            v = part_pw[i][j]
+            m[pos[a]][pos[part_ids[j]]] = v
+            m[pos[part_ids[j]]][pos[a]] = reciprocal(v)
+    return m
+
+
+def active_criteria(s: Session) -> List[Criterion]:
+    """Criteria that take part in the analysis (the ones that are ticked on the Case data page)."""
+    return [c for c in s.criteria if c.active]
+
+
+def active_view(s: Session) -> Session:
+    """
+    The session as the analysis sees it: only the criteria in use, with their values and every DM's judgements.
+    The full session keeps the unused criteria (values and judgements), so ticking one again brings everything back.
+    """
+    if all(c.active for c in s.criteria):
+        return s
+    ids = [c.id for c in s.criteria if c.active]
+    v = s.model_copy(deep=True)
+    v.criteria = [c for c in v.criteria if c.active]
+    v.values = {a: {c: val for c, val in row.items() if c in ids} for a, row in v.values.items()}
+    v.dm_inputs = {
+        dm: DMInput(
+            criteria=list(ids),
+            pairwise=build_pairwise(ids, inp.pairwise, inp.criteria),
+            chosen_method=inp.chosen_method,
+            submitted_at=inp.submitted_at,
+        )
+        for dm, inp in v.dm_inputs.items()
+    }
+    return v
+
+
 # ── Synchronisation ─────────────────────────────────────────────────────────────
 def sync_session(s: Session) -> Session:
     """
@@ -227,8 +270,9 @@ def validate_case(s: Session) -> List[Tuple[str, str]]:
 
     if len(s.alternatives) < MIN_ALTERNATIVES:
         out.append(("bad", f"At least {MIN_ALTERNATIVES} candidate products are needed (currently {len(s.alternatives)})."))
-    if len(s.criteria) < MIN_CRITERIA:
-        out.append(("bad", f"At least {MIN_CRITERIA} criteria are needed (currently {len(s.criteria)})."))
+    crits = active_criteria(s)  # criteria that are switched off are not checked: they are not used
+    if len(crits) < MIN_CRITERIA:
+        out.append(("bad", f"At least {MIN_CRITERIA} criteria in use are needed (currently {len(crits)})."))
     if len(s.dms) < MIN_DMS:
         out.append(("bad", f"At least {MIN_DMS} decision makers are needed for a group decision (currently {len(s.dms)})."))
 
@@ -246,15 +290,15 @@ def validate_case(s: Session) -> List[Tuple[str, str]]:
                 seen[key] = ident
 
     _check_names([(a.id, a.name) for a in s.alternatives], "product")
-    _check_names([(c.id, c.name) for c in s.criteria], "criterion")
+    _check_names([(c.id, c.name) for c in crits], "criterion")
     _check_names([(d.id, d.role) for d in s.dms], "role")
 
-    for c in s.criteria:
+    for c in crits:
         if c.type.lower() not in CRITERION_TYPES:
             out.append(("bad", f"The type of criterion {c.name or c.id} must be Benefit or Cost."))
 
     zero_cells: List[str] = []
-    for c in s.criteria:
+    for c in crits:
         is_cost = c.type.lower() == "cost"
         col: List[float] = []
         for a in s.alternatives:

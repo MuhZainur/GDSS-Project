@@ -24,6 +24,7 @@ st.set_page_config(
 )
 
 from app import state
+from app.case_edit import active_view
 from app.pages_ import assessment, assistant, case_data, compare, methods, summary
 from app.repository import list_sessions
 from app.theme import callout, chip, esc, inject_css, render_html
@@ -130,18 +131,19 @@ if result is not None and page in ("Summary", "Results by method", "Compare", "A
     if kind == "warn":
         callout("warn", "The case data or the team assessment changed after this analysis was run. Press Recalculate so the numbers below follow.", "Results not updated")
 
+in_use = active_view(session)  # result pages only know the criteria that are ticked on the Case data page
 if page == "Summary":
-    summary.render(result, session)
+    summary.render(result, in_use)
 elif page == "Case data":
     st.session_state.session = case_data.render(session)
 elif page == "Team assessment":
     st.session_state.session = assessment.render(session)
 elif page == "Results by method":
-    methods.render(result, session)
+    methods.render(result, in_use)
 elif page == "Compare":
-    compare.render(result, session)
+    compare.render(result, in_use)
 else:
-    assistant.render(result, session)
+    assistant.render(result, in_use)
 
 render_html('<div class="step-note" style="margin-top:3rem;border-top:1px solid var(--line);padding-top:0.8rem">'
             + (f"{esc(session.data_note)} " if session.data_note else "")

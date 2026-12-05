@@ -12,6 +12,7 @@ class Criterion(BaseModel):
     name: str
     unit: Optional[str] = None
     type: str  # "benefit" or "cost"
+    active: bool = True  # False = kept in the case but left out of the analysis
 
 class DM(BaseModel):
     id: str

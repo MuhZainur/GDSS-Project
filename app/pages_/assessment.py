@@ -107,14 +107,19 @@ def render(session: Session) -> Session:
         "Changes here only affect the results after the analysis is run again.",
     )
 
-    crit_ids = [c.id for c in session.criteria]
-    crit_name = {c.id: c.name for c in session.criteria}
+    in_use = ce.active_criteria(session)  # criteria that are switched off on the Case data page are not compared
+    crit_ids = [c.id for c in in_use]
+    crit_name = {c.id: c.name for c in in_use}
+    all_crit_ids = [c.id for c in session.criteria]
     dm_ids = [d.id for d in session.dms]
     dm_role = {d.id: d.role for d in session.dms}
 
     if len(crit_ids) < 2 or not dm_ids:
         callout("warn", "Add criteria and decision makers on the Case data page first.")
         return session
+    if len(in_use) < len(session.criteria):
+        left_out = ", ".join(c.name or c.id for c in session.criteria if not c.active)
+        callout("info", f"Left out of the analysis (switched off on the Case data page): {left_out}. Their earlier comparisons are kept.")
 
     # The overview is filled in at the end so it reflects the edits made in this run.
     overview_slot = st.container()
@@ -151,15 +156,21 @@ def render(session: Session) -> Session:
             else:
                 _consistency_panel(res, crit_name, f"Criteria weights according to {dm_role.get(selected_dm, selected_dm)}", f"pen_w_{selected_dm}")
 
-    if res is not None and (
-        current is None
-        or current.criteria != crit_ids
-        or current.chosen_method != "AHP"
-        or not _same_matrix(current.pairwise, new_pairwise)
-    ):
-        updated = dict(session.dm_inputs)
-        updated[selected_dm] = DMInput(criteria=list(crit_ids), pairwise=new_pairwise, chosen_method="AHP")
-        session = session.model_copy(update={"dm_inputs": updated})
+    if res is not None:
+        # Keep the comparisons of the criteria that are switched off: only the pairs shown above are written back.
+        merged = ce.merge_pairwise(
+            all_crit_ids, current.pairwise if current else None, current.criteria if current else None,
+            crit_ids, new_pairwise,
+        )
+        if (
+            current is None
+            or list(current.criteria) != all_crit_ids
+            or current.chosen_method != "AHP"
+            or not _same_matrix(current.pairwise, merged)
+        ):
+            updated = dict(session.dm_inputs)
+            updated[selected_dm] = DMInput(criteria=list(all_crit_ids), pairwise=merged, chosen_method="AHP")
+            session = session.model_copy(update={"dm_inputs": updated})
 
     # ── Vote weights between DMs ────────────────────────────────────────────────
     section("Vote weights", "how much influence each person has when opinions are combined into the group decision")
@@ -217,7 +228,7 @@ def render(session: Session) -> Session:
 
     # ── Overview of all DMs (filled in last) ──────────────────────────────────
     with overview_slot:
-        _overview(session)
+        _overview(ce.active_view(session))
     return session
 
 

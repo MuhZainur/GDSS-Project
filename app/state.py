@@ -111,7 +111,7 @@ def run_analysis() -> None:
         st.session_state.nav_page = "Case data"
         return
     try:
-        result = run_all(session)
+        result = run_all(ce.active_view(session))  # only the criteria that are in use
     except Exception as exc:
         set_flash("bad", "The calculation failed. Check the case data and the team assessment.", traceback.format_exc())
         return

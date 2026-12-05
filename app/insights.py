@@ -14,7 +14,10 @@ from app.labels import GROUP_ORDER
 
 
 def session_fingerprint(session: Session) -> str:
-    """Fingerprint of the data that affects the calculation (title and goal deliberately excluded)."""
+    """Fingerprint of the data that affects the calculation (title and goal deliberately excluded; unused criteria ignored)."""
+    from app.case_edit import active_view
+
+    session = active_view(session)
     payload = {
         "alternatives": [a.model_dump() for a in session.alternatives],
         "criteria": [c.model_dump() for c in session.criteria],

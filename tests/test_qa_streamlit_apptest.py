@@ -10,7 +10,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import app.repository as repo
-from app.insights import agreement_matrix, consensus
+from app.insights import agreement_matrix, consensus, session_fingerprint
 from app.labels import METHOD_ORDER
 from app.state import PAGES
 from engine.pipeline import run_all
@@ -40,6 +40,10 @@ def sample_session() -> Session:
     from app.state import load_sample_session
 
     return load_sample_session()
+
+
+def ce_active(session: Session):
+    return [c for c in session.criteria if c.active]
 
 
 def fresh() -> AppTest:
@@ -237,7 +241,11 @@ def test_add_product_requires_values_before_analysis():
     assert "The data cannot be analysed yet" in md_text(at)
 
 
-def test_add_and_remove_criterion_updates_team_assessment():
+def _sliders(at: AppTest) -> int:
+    return len([x for x in at.select_slider if x.key.startswith("pw_DM1_")])
+
+
+def test_add_criterion_and_switch_criteria_off_updates_team_assessment():
     at = fresh()
     goto(at, "Case data")
     at.button(key="ed_crit_add").click().run()
@@ -246,16 +254,64 @@ def test_add_and_remove_criterion_updates_team_assessment():
     assert [c.id for c in s.criteria][-1] == "C8"
     assert all(len(i.criteria) == 8 for i in s.dm_inputs.values())
     goto(at, "Team assessment")
-    assert len([x for x in at.select_slider if x.key.startswith("pw_DM1_")]) == 28
+    assert _sliders(at) == 28
     goto(at, "Case data")
-    at.button(key="ed_crit_del_C8").click().run()
-    at.button(key="ed_crit_del_C7").click().run()
+    at.checkbox(key="ed_crit_use_C8").uncheck().run()
+    at.checkbox(key="ed_crit_use_C7").uncheck().run()
+    assert not at.exception
     s = at.session_state.session
-    assert [c.id for c in s.criteria] == ["C1", "C2", "C3", "C4", "C5", "C6"]
+    assert [c.id for c in s.criteria] == ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]  # nothing is deleted
+    assert [c.id for c in s.criteria if c.active] == ["C1", "C2", "C3", "C4", "C5", "C6"]
     goto(at, "Team assessment")
-    assert len([x for x in at.select_slider if x.key.startswith("pw_DM1_")]) == 15
+    assert _sliders(at) == 15 and "Left out of the analysis" in md_text(at)
     at.button(key="mast_run").click().run()
     assert not at.exception and at.session_state.run_result is not None
+    assert all(len(r.criteria) == 6 for r in at.session_state.run_result.individual.values())
+    for page in PAGES:
+        goto(at, page)
+
+
+def test_ticking_a_criterion_again_restores_values_and_judgements():
+    at = fresh()
+    before = at.session_state.session
+    old_pw = before.dm_inputs["DM2"].pairwise
+    old_vals = {a: row["C7"] for a, row in before.values.items()}
+    goto(at, "Case data")
+    at.checkbox(key="ed_crit_use_C7").uncheck().run()
+    goto(at, "Team assessment")
+    at.radio(key="pill_dm_sel").set_value("DM2").run()
+    at.select_slider(key="pw_DM2_C1_C2").set_value(-8).run()  # edit while C7 is off: C1 is far more important than C2
+    changed = at.session_state.session.dm_inputs["DM2"].pairwise
+    assert changed[0][1] != old_pw[0][1]
+    assert changed[2][6] == old_pw[2][6] and changed[6][2] == old_pw[6][2]  # judgements about C7 are kept
+    goto(at, "Case data")
+    at.checkbox(key="ed_crit_use_C7").check().run()
+    s = at.session_state.session
+    assert all(c.active for c in s.criteria)
+    assert {a: row["C7"] for a, row in s.values.items()} == old_vals
+    assert s.dm_inputs["DM2"].pairwise[2][6] == old_pw[2][6]
+    goto(at, "Team assessment")
+    assert _sliders(at) == 21
+
+
+def test_criterion_checkboxes_lock_at_the_minimum():
+    at = fresh()
+    goto(at, "Case data")
+    for cid in ["C7", "C6", "C5", "C4"]:
+        at.checkbox(key=f"ed_crit_use_{cid}").uncheck().run()
+    assert [c.id for c in at.session_state.session.criteria if c.active] == ["C1", "C2", "C3"]
+    assert all(at.checkbox(key=f"ed_crit_use_{c}").disabled for c in ["C1", "C2", "C3"])
+    assert not any(at.checkbox(key=f"ed_crit_use_{c}").disabled for c in ["C4", "C5", "C6", "C7"])
+    assert not at.exception
+
+
+def test_results_pages_survive_switching_a_criterion_off_after_the_analysis():
+    at = analyzed()
+    goto(at, "Case data")
+    at.checkbox(key="ed_crit_use_C7").uncheck().run()
+    for page in PAGES:
+        goto(at, page)
+    assert at.session_state.run_fp != session_fingerprint(at.session_state.session)  # flagged as "run again"
 
 
 def test_add_and_remove_dm_keeps_everything_consistent():
@@ -294,11 +350,11 @@ def test_shrink_to_minimum_then_everything_still_renders():
     for aid in ["A7", "A6", "A5", "A4"]:
         at.button(key=f"ed_alt_del_{aid}").click().run()
     for cid in ["C7", "C6", "C5", "C4"]:
-        at.button(key=f"ed_crit_del_{cid}").click().run()
+        at.checkbox(key=f"ed_crit_use_{cid}").uncheck().run()
     for did in ["DM5", "DM4", "DM3"]:
         at.button(key=f"ed_dm_del_{did}").click().run()
     s = at.session_state.session
-    assert (len(s.alternatives), len(s.criteria), len(s.dms)) == (3, 3, 2)
+    assert (len(s.alternatives), len(ce_active(s)), len(s.dms)) == (3, 3, 2)
     at.button(key="mast_run").click().run()
     assert not at.exception and at.session_state.run_result is not None
     for page in PAGES:
